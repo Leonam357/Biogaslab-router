@@ -1,5 +1,6 @@
 #include "ota.h"
 #include "nvs_params.h"
+#include "tailscale_config.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -24,8 +25,8 @@
 
 static const char *TAG = "ota";
 
-#define OTA_REPO_OWNER       "Csontikka"
-#define OTA_REPO_NAME        "esp32-tailscale-subnet-router"
+#define OTA_REPO_OWNER       "Leonam357"
+#define OTA_REPO_NAME        "Biogaslab-router"
 #define OTA_ASSET_NAME       "firmware.bin"
 #define OTA_HTTP_RX_BUF      2048
 #define OTA_API_JSON_MAX     131072      /* 128 KB: releases/latest ~5 KB, but the beta /releases array (per_page=10)
@@ -40,6 +41,16 @@ static const char *TAG = "ota";
                                           * the install_hour and re-polls
                                           * every OTA_POLL_INTERVAL_S */
 
+/* Post-update check: how long a new image may take to get its connectivity
+ * back, and how long that has to hold before the image is confirmed. */
+#define OTA_CHECK_TIMEOUT_S  600
+#define OTA_CHECK_STABLE_S   30
+#define OTA_CHECK_TICK_S     5
+
+enum { OTA_NEED_NONE = 0, OTA_NEED_UPLINK = 1, OTA_NEED_TAILSCALE = 2 };
+
+extern volatile int ap_connect;   /* main.c: uplink has an IP */
+
 /* Settings (NVS-backed) + observed-state. Strings are guarded by the
  * recursive mutex; bool/int settings stay volatile-and-atomic since they
  * fit in a single store. */
@@ -50,6 +61,9 @@ static volatile uint32_t s_last_check       = 0;
 static volatile bool     s_update_available = false;
 static char              s_last_version[32]   = {0};
 static char              s_last_status[64]    = {0};
+/* Release that was installed but did not stick. Never auto-installed again;
+ * the operator can still install it by hand. Written once, in ota_init(). */
+static char              s_failed_version[32] = {0};
 
 static TaskHandle_t      s_poll_task   = NULL;
 static SemaphoreHandle_t s_poll_wake   = NULL;
@@ -75,6 +89,19 @@ static void set_status(const char *fmt, ...)
         strlcpy(s_last_status, tmp, sizeof s_last_status);
     });
     ESP_LOGI(TAG, "%s", tmp);
+}
+
+/* Record what the next image has to bring back before it counts as good.
+ * Only what works right now is required, so an update done while the uplink
+ * or the tunnel is down is not rolled back for that. `tag` is NULL for a
+ * manual upload. */
+static void arm_boot_check(const char *tag)
+{
+    uint8_t need = tailscale_is_connected() ? OTA_NEED_TAILSCALE
+                 : ap_connect               ? OTA_NEED_UPLINK
+                                            : OTA_NEED_NONE;
+    nvs_param_set_u8 ("ota_need", need);
+    nvs_param_set_str("ota_try_ver", tag ? tag : "");
 }
 
 /* ===== manual upload via /api/system/ota ===== */
@@ -138,6 +165,7 @@ esp_err_t ota_upload_handler(httpd_req_t *req)
                             esp_err_to_name(err));
         return ESP_FAIL;
     }
+    arm_boot_check(NULL);
     set_status("manual upload OK — %d bytes → %s", req->content_len, target->label);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_sendstr(req, "{\"ok\":true,\"reboot_required\":true}");
@@ -292,6 +320,8 @@ static bool version_is_newer(const char *remote_tag)
  * the way to flashing. */
 static char s_pending_asset_url[256] = {0};
 
+static bool last_version_failed(void);
+
 static esp_err_t do_https_ota(const char *url)
 {
     esp_http_client_config_t http = {
@@ -413,7 +443,9 @@ static void poll_once(void)
         nvs_close(h);
     }
 
-    set_status(newer ? "update available: %s" : "up to date (%s)", tag);
+    set_status(!newer                 ? "up to date (%s)"
+               : last_version_failed() ? "%s failed here before — manual install only"
+                                       : "update available: %s", tag);
 }
 
 /* Synchronously download + flash s_pending_asset_url, then reboot.
@@ -438,6 +470,7 @@ static void do_install(void)
         set_status("ota failed: %s", esp_err_to_name(err));
         return;
     }
+    arm_boot_check(tag);
     set_status("applied %s — rebooting", tag);
     vTaskDelay(pdMS_TO_TICKS(500));
     esp_restart();
@@ -462,6 +495,16 @@ static bool is_install_window_now(int hour_wanted)
     return true;
 }
 
+/* True iff the newest known release is the one that already failed here. */
+static bool last_version_failed(void)
+{
+    bool failed;
+    WITH_STATE_LOCK({
+        failed = s_failed_version[0] && strcmp(s_failed_version, s_last_version) == 0;
+    });
+    return failed;
+}
+
 static void poll_task(void *arg)
 {
     (void)arg;
@@ -483,7 +526,7 @@ static void poll_task(void *arg)
 
         /* 2. Install scheduler — only acts when auto-install is on
          *    AND a newer version is available. */
-        if (s_auto_install && s_update_available) {
+        if (s_auto_install && s_update_available && !last_version_failed()) {
             if (s_install_hour < 0) {
                 do_install();   /* "ASAP" mode — reboots if successful */
             } else if (is_install_window_now(s_install_hour)) {
@@ -534,6 +577,24 @@ void ota_init(void)
      * current running version, so the Status banner is correct even
      * before the first post-boot poll completes. */
     if (s_last_version[0]) s_update_available = version_is_newer(s_last_version);
+
+    /* A leftover "ota_try_ver" that is not what is running means that release
+     * was rolled back (or its tag and PROJECT_VER disagree). Either way,
+     * installing it again would only loop. */
+    char *tried = nvs_param_get_str("ota_try_ver");
+    if (tried && tried[0]) {
+        ota_ver_t t, r;
+        const esp_app_desc_t *desc = esp_app_get_description();
+        parse_version_ex(tried, &t);
+        parse_version_ex(desc ? desc->version : "", &r);
+        if (version_cmp(&t, &r) == 0) {
+            nvs_param_set_str("ota_try_ver", "");
+        } else {
+            strlcpy(s_failed_version, tried, sizeof s_failed_version);
+            ESP_LOGW(TAG, "release %s did not stick — auto-install will skip it", tried);
+        }
+    }
+    free(tried);
 
     if (!s_state_mutex) s_state_mutex = xSemaphoreCreateRecursiveMutex();
     if (!s_poll_wake)   s_poll_wake   = xSemaphoreCreateBinary();
@@ -606,4 +667,71 @@ void ota_install_now(void)
         return;
     }
     do_install();
+}
+
+/* ===== confirming a fresh image ===== */
+
+static bool running_image_pending(void)
+{
+    const esp_partition_t *running = esp_ota_get_running_partition();
+    esp_ota_img_states_t st;
+    return running
+        && esp_ota_get_state_partition(running, &st) == ESP_OK
+        && st == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+void ota_confirm_running(void)
+{
+    if (!running_image_pending()) return;
+    esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+    if (err == ESP_OK) ESP_LOGW(TAG, "new image confirmed");
+    else               ESP_LOGE(TAG, "confirming image failed: %s", esp_err_to_name(err));
+}
+
+static void boot_check_task(void *arg)
+{
+    const uint8_t need = (uint8_t)(uintptr_t)arg;
+    int stable_s = 0;
+
+    for (int t = 0; t < OTA_CHECK_TIMEOUT_S; t += OTA_CHECK_TICK_S) {
+        vTaskDelay(pdMS_TO_TICKS(OTA_CHECK_TICK_S * 1000));
+        if (!running_image_pending()) vTaskDelete(NULL);   /* confirmed elsewhere */
+
+        /* Tailscale switched off by the operator meanwhile: the uplink will do. */
+        bool ok = (need == OTA_NEED_TAILSCALE && tailscale_enabled)
+                                               ? tailscale_is_connected()
+                                               : ap_connect != 0;
+        stable_s = ok ? stable_s + OTA_CHECK_TICK_S : 0;
+        if (stable_s >= OTA_CHECK_STABLE_S) {
+            ota_confirm_running();
+            vTaskDelete(NULL);
+        }
+    }
+
+    ESP_LOGE(TAG, "new image did not get %s back in %d s — rolling back",
+             need == OTA_NEED_TAILSCALE ? "Tailscale" : "the uplink", OTA_CHECK_TIMEOUT_S);
+    esp_err_t err = esp_ota_mark_app_invalid_rollback_and_reboot();
+    /* Only returns when there is no usable previous image: keep this one. */
+    ESP_LOGE(TAG, "rollback not possible: %s", esp_err_to_name(err));
+    ota_confirm_running();
+    vTaskDelete(NULL);
+}
+
+void ota_boot_check_start(void)
+{
+    if (!running_image_pending()) return;
+
+    /* Missing key = installed by a firmware without this check. */
+    uint8_t need = OTA_NEED_NONE;
+    (void)nvs_param_get_u8("ota_need", &need);
+    if (need == OTA_NEED_NONE) {
+        ota_confirm_running();
+        return;
+    }
+    ESP_LOGW(TAG, "new image: waiting for %s before confirming it",
+             need == OTA_NEED_TAILSCALE ? "Tailscale" : "the uplink");
+    if (xTaskCreate(boot_check_task, "ota_check", 4096, (void *)(uintptr_t)need, 3, NULL) != pdPASS) {
+        ESP_LOGE(TAG, "ota_check task failed to start");
+        ota_confirm_running();
+    }
 }

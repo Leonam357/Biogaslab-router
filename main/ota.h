@@ -19,6 +19,10 @@
  *   ota_inst_h   i8  — install hour 0..23, or -1 = "install ASAP"
  *   ota_last_check u32 — unix timestamp of the last successful poll
  *   ota_last_ver   str — version tag observed by the last poll
+ *   ota_need       u8  — connectivity the next image must restore before it is
+ *                        confirmed: 0 none, 1 uplink, 2 Tailscale
+ *   ota_try_ver    str — release tag of the image just installed; still set
+ *                        under another running version = that release failed
  *
  * SPDX-License-Identifier: MIT */
 
@@ -70,6 +74,16 @@ void      ota_poll_now(char *out_status, size_t status_len);
 /* Operator-driven immediate install. No-op if update_available is false.
  * Reboots on success. */
 void      ota_install_now(void);
+
+/* Call once at the end of app_main. If the running image is a fresh OTA,
+ * confirm it only after the connectivity recorded at install time is back and
+ * stable; otherwise roll back to the previous image. No-op on any other boot. */
+void      ota_boot_check_start(void);
+
+/* Confirm a pending image right away. For operator-requested restarts: the
+ * operator evidently reaches the device, and a reboot while the image is still
+ * pending would otherwise make the bootloader revert it. */
+void      ota_confirm_running(void);
 
 #ifdef __cplusplus
 }

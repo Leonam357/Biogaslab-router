@@ -737,10 +737,9 @@ void app_main(void)
      * once microlink + the wg netif exist. */
     tailscale_mtu_init();
 
-    /* Anonymous telemetry — privacy-respecting flash/boot/heartbeat
-     * reporter. Spawns a low-priority task that waits for ap_connect
-     * before its first send. */
-    telemetry_init();
+    /* Telemetry is disabled in this fork: telemetry_init() is deliberately
+     * never called, so no sender task exists and nothing is reported,
+     * whatever NVS or a restored backup says. */
 
     /* Exit-node default-route supervisor. Background task flips
      * netif_default between STA and the WireGuard netif depending on
@@ -932,24 +931,8 @@ void app_main(void)
      * appears. Type `help` over `pio device monitor` / `idf.py monitor`. */
     cli_init();
 
-    /* Confirm this image is healthy so the bootloader rollback (enabled via
-     * CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) doesn't revert a fresh OTA on the
-     * next reboot. Reaching the end of app_main means every subsystem came up
-     * without an ESP_ERROR_CHECK abort or early panic, and the web server + AP
-     * are live — a strong "boot succeeded" signal. We validate EARLY on
-     * purpose: a tagged reboot can fire within seconds of the STA
-     * acquiring an IP, and must not be allowed to roll back a good image. */
-    {
-        const esp_partition_t *running = esp_ota_get_running_partition();
-        esp_ota_img_states_t ota_state;
-        if (running
-            && esp_ota_get_state_partition(running, &ota_state) == ESP_OK
-            && ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
-            if (esp_ota_mark_app_valid_cancel_rollback() == ESP_OK) {
-                ESP_LOGI("ota", "OTA image confirmed valid — rollback cancelled");
-            } else {
-                ESP_LOGW("ota", "failed to mark OTA image valid");
-            }
-        }
-    }
+    /* A freshly installed OTA image stays "pending" until the connectivity
+     * that worked before the update is back (see ota_boot_check_start).
+     * Any crash or timeout before that returns to the previous image. */
+    ota_boot_check_start();
 }

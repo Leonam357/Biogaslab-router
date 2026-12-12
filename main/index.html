@@ -2537,7 +2537,7 @@
       <div class="page-header">
         <div class="page-header-left">
           <h1 class="page-title">System</h1>
-          <p class="page-subtitle">Firmware info, telemetry, password, OTA, about, danger zone</p>
+          <p class="page-subtitle">Firmware info, password, OTA, about, danger zone</p>
         </div>
         <div class="page-header-actions">
           <button class="btn btn-secondary btn-md" id="sys-reload">Refresh</button>
@@ -2621,7 +2621,6 @@
           <div class="stat-row"><span class="stat-label">Firmware version</span><span class="stat-value mono" id="sys-version">—</span></div>
           <div class="stat-row"><span class="stat-label">Build tag</span>        <span class="stat-value mono" id="sys-build-tag" title="—">—</span></div>
           <div class="stat-row"><span class="stat-label">ESP-IDF</span>          <span class="stat-value mono" id="sys-idf">—</span></div>
-          <div class="stat-row"><span class="stat-label">Device hash</span>      <span class="stat-value mono" id="sys-dh">—</span></div>
         </div>
         <div class="form-footer">
           <span class="form-footer-hint">Friendly-name change applies immediately. Backup optionally includes WiFi/AP/EAP passwords + Tailscale auth key, encrypted with a passphrase you choose.</span>
@@ -2870,23 +2869,15 @@
           <span class="badge badge-neutral mono">MIT</span>
         </div>
         <div class="card-body">
-          <p style="margin:0 0 0.5rem 0;"><strong>esp32-tailscale-subnet-router</strong> — a single-board ESP32-S3 router that joins your IoT subnet directly to a Tailscale (or Headscale) tailnet, so remote peers can reach LAN devices behind a CGNAT or a phone hotspot without port forwarding.</p>
+          <p style="margin:0 0 0.5rem 0;"><strong>Biogaslab-router</strong> — a single-board ESP32-S3 router that joins your IoT subnet directly to a Tailscale (or Headscale) tailnet, so remote peers can reach LAN devices behind a CGNAT or a phone hotspot without port forwarding.</p>
           <div class="stat-row"><span class="stat-label">Firmware version</span><span class="stat-value mono" id="about-version">—</span></div>
           <div class="stat-row"><span class="stat-label">Build tag</span>       <span class="stat-value mono" id="about-build-tag" title="—">—</span></div>
-          <div class="stat-row"><span class="stat-label">Source</span><span class="stat-value mono"><a href="https://github.com/Csontikka/esp32-tailscale-subnet-router" target="_blank" rel="noopener" style="color:var(--accent);">github.com/Csontikka/esp32-tailscale-subnet-router</a></span></div>
-          <div class="stat-row"><span class="stat-label">Issues</span><span class="stat-value mono"><a href="https://github.com/Csontikka/esp32-tailscale-subnet-router/issues" target="_blank" rel="noopener" style="color:var(--accent);">github.com/&hellip;/issues</a></span></div>
+          <div class="stat-row"><span class="stat-label">Source</span><span class="stat-value mono"><a href="https://github.com/Leonam357/Biogaslab-router" target="_blank" rel="noopener" style="color:var(--accent);">github.com/Leonam357/Biogaslab-router</a></span></div>
+          <div class="stat-row"><span class="stat-label">Based on</span><span class="stat-value mono"><a href="https://github.com/Csontikka/esp32-tailscale-subnet-router" target="_blank" rel="noopener" style="color:var(--accent);">github.com/Csontikka/esp32-tailscale-subnet-router</a></span></div>
+          <div class="stat-row"><span class="stat-label">Issues</span><span class="stat-value mono"><a href="https://github.com/Leonam357/Biogaslab-router/issues" target="_blank" rel="noopener" style="color:var(--accent);">github.com/&hellip;/issues</a></span></div>
           <div class="stat-row"><span class="stat-label">Tailscale stack</span><span class="stat-value mono"><a href="https://github.com/Csontikka/microlink" target="_blank" rel="noopener" style="color:var(--accent);">Csontikka/microlink</a> (userspace WireGuard + DERP + DISCO)</span></div>
           <div class="stat-row"><span class="stat-label">License</span><span class="stat-value mono">MIT — see LICENSE in the repo</span></div>
-          <div class="stat-row" title="Sends a SHA-256 device hash + boot/flash counters + firmware version every 24 h. Never sends SSIDs, IP addresses, MAC addresses, or peer information.">
-            <span class="stat-label">Anonymous telemetry</span>
-            <span class="stat-value">
-              <label style="display:inline-flex; align-items:center; gap:0.45rem; cursor:pointer;">
-                <input type="checkbox" id="about-tlm-enabled">
-                <span class="mono" id="about-tlm-state">—</span>
-              </label>
-            </span>
-          </div>
-          <p class="form-hint" style="margin-top:0.5rem;">No personal data leaves the device unless telemetry is enabled above — and even then only an anonymous SHA-256 hash + boot/flash counters + firmware version are sent. (Hover the toggle for details.)</p>
+          <p class="form-hint" style="margin-top:0.5rem;">No telemetry: this firmware does not report usage data. It checks GitHub for a new release once a day.</p>
         </div>
       </div>
 
@@ -2933,7 +2924,7 @@
           <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; padding:0.6rem 0;">
             <div>
               <div style="font-weight:500;">Factory reset</div>
-              <div class="text-muted" style="font-size:0.85rem;">Erases ALL NVS settings — WiFi, Tailscale, ACL rules, password, telemetry. Reboots into the first-boot wizard. This cannot be undone.</div>
+              <div class="text-muted" style="font-size:0.85rem;">Erases ALL NVS settings — WiFi, Tailscale, ACL rules, password. Reboots into the first-boot wizard. This cannot be undone.</div>
             </div>
             <button class="btn btn-danger btn-sm" id="sys-factory-btn">Factory reset</button>
           </div>
@@ -4078,6 +4069,13 @@
         .then(function (r) {
           if (r.ok) return r;
           if (r.status === 401) throw new Error('wrong');
+          if (r.status === 429) {
+            return r.json().then(function (d) {
+              var e = new Error('locked');
+              e.retry = d.retry_after_s;
+              throw e;
+            });
+          }
           throw new Error('error');
         })
         .then(function () {
@@ -4090,6 +4088,8 @@
           if (err.message === 'wrong') {
             setAuthError('login-error', 'Wrong password.');
             setTimeout(function () { setAuthError('login-error', ''); }, 3000);
+          } else if (err.message === 'locked') {
+            setAuthError('login-error', 'Too many wrong passwords. Try again in ' + err.retry + ' s.');
           } else {
             setAuthError('login-error', 'Login failed. Please try again.');
           }
@@ -6275,12 +6275,6 @@
           if (ab1) ab1.textContent = d.version || '—';
           if (ab2) { ab2.textContent = buildTag; ab2.title = builtStr; }
 
-          var tlm = d.telemetry || {};
-          document.getElementById('sys-dh').textContent = tlm.device_hash || '—';
-          var atog = document.getElementById('about-tlm-enabled');
-          var ast  = document.getElementById('about-tlm-state');
-          if (atog) { atog.checked = !!tlm.enabled; atog.disabled = false; }
-          if (ast)  ast.textContent = tlm.enabled ? 'On' : 'Off';
 
           /* SD flight-recorder card refreshes on every System-tab load. */
           if (typeof loadSdlog === 'function') loadSdlog();
@@ -6354,7 +6348,7 @@
       var el = document.getElementById('sys-ota-notes');
       if (!el) return;
       el.textContent = 'Loading from GitHub…';
-      fetch('https://api.github.com/repos/Csontikka/esp32-tailscale-subnet-router/releases', { cache: 'no-store' })
+      fetch('https://api.github.com/repos/Leonam357/Biogaslab-router/releases', { cache: 'no-store' })
         .then(function (r) {
           if (r.status === 403) throw new Error('rate-limited');
           if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -7037,50 +7031,6 @@
         .catch(function () { btn.disabled = false; showToast('error', 'Save failed', '', 5000); });
     });
 
-    /* Telemetry toggle lives in the About card. On by default; turning it
-     * ON applies immediately, turning it OFF asks first (it's the only
-     * signal the maintainer gets — see the README Telemetry section). */
-    (function () {
-      var atog = document.getElementById('about-tlm-enabled');
-      if (!atog) return;
-
-      function applyTelemetry(on) {
-        var st = document.getElementById('about-tlm-state');
-        atog.disabled = true;
-        apiFetch('/api/system', {
-          method:  'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body:    JSON.stringify({ telemetry: { enabled: on } })
-        })
-          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-          .then(function () {
-            atog.checked = on;
-            if (st) st.textContent = on ? 'On' : 'Off';
-            showToast('success', 'Telemetry ' + (on ? 'enabled' : 'disabled'), '', 3000);
-          })
-          .catch(function () {
-            atog.checked = !on;
-            showToast('error', 'Save failed', '', 5000);
-          })
-          .finally(function () { atog.disabled = false; });
-      }
-
-      atog.addEventListener('change', function () {
-        if (this.checked) { applyTelemetry(true); return; }   // ON: no prompt
-        /* OFF: keep the toggle visually on until the operator confirms. */
-        this.checked = true;
-        showConfirm(
-          'Turn off anonymous telemetry?',
-            '<p style="margin:0 0 0.6rem 0;">It is completely anonymous — a salted one-way device hash + boot/flash counters + firmware version, at most once a day. <strong>Never SSIDs, IPs, MAC addresses, the tailnet name, or peers.</strong></p>'
-          + '<p style="margin:0 0 0.6rem 0;">Honestly, it is the only way I can spot a <strong>mass crash</strong> after a bad release, and the only hint of whether anyone actually runs this free hobby project. <strong>If you can, please leave it on</strong> — but it is entirely your call.</p>'
-          + '<p style="margin:0;"><a href="https://github.com/Csontikka/esp32-tailscale-subnet-router#telemetry" target="_blank" rel="noopener" style="color:var(--accent);">Exactly what it sends &rarr;</a></p>',
-          function () { applyTelemetry(false); },
-          { html: true, confirmText: 'Turn it off anyway', cancelText: 'Keep it on', danger: true }
-        );
-      });
-    })();
-
-
     /* ===== SD flight-recorder ===== */
     var sdlogState = { present: false, enabled: false };
 
@@ -7407,7 +7357,7 @@
     });
     document.getElementById('sys-factory-btn').addEventListener('click', function () {
       showConfirm('Factory reset?',
-                  '<p style="margin:0 0 0.6rem 0;">This will <strong>ERASE ALL settings</strong> — WiFi, Tailscale, ACL, telemetry, password. The device will reboot into the first-boot wizard. <strong>This cannot be undone.</strong></p>'
+                  '<p style="margin:0 0 0.6rem 0;">This will <strong>ERASE ALL settings</strong> — WiFi, Tailscale, ACL, password. The device will reboot into the first-boot wizard. <strong>This cannot be undone.</strong></p>'
                   + '<div style="margin:0; padding:0.55rem 0.7rem; background:var(--bg-elevated); border:1px solid var(--border); border-left:3px solid var(--warning,#f5a623); border-radius:4px; font-size:var(--text-sm);">'
                   + '⚠ <strong>Highly recommended:</strong> download an encrypted config backup first — it is your only way to restore. '
                   + '<a href="#" id="factory-backup-link" style="color:var(--accent); white-space:nowrap;">Back up first&nbsp;&rarr;</a>'

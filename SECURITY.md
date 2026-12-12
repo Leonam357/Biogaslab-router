@@ -9,12 +9,12 @@ web-UI authentication bypass, or any other concern that affects the safety of a
 device running this code — please report it privately rather than opening a
 public issue.
 
-**Preferred channel:** use GitHub's [private vulnerability reporting](https://github.com/Csontikka/esp32-tailscale-subnet-router/security/advisories/new)
+**Preferred channel:** use GitHub's [private vulnerability reporting](https://github.com/Leonam357/Biogaslab-router/security/advisories/new)
 on this repository. This creates a private security advisory that only the
 maintainer and invited collaborators can see.
 
 If that isn't available to you, you can also email the maintainer directly (see
-the GitHub profile at [@Csontikka](https://github.com/Csontikka)).
+the GitHub profile at [@Leonam357](https://github.com/Leonam357)).
 
 Please include:
 
@@ -28,6 +28,9 @@ Please include:
 
 I will acknowledge the report within a few days, work with you to confirm the
 issue, and coordinate a fix and disclosure timeline.
+
+If the problem also exists in the original project, please report it
+[there](https://github.com/Csontikka/esp32-tailscale-subnet-router/security/advisories/new) too.
 
 ## Scope
 

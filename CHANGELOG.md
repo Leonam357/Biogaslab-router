@@ -6,6 +6,23 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+## [0.1.44] — 2026-12-12
+
+First version of the Biogaslab-router fork, based on 0.1.43 of the original
+project. Not yet tested on a device.
+
+### Added
+- **An update that loses the connection is rolled back.** A new image used to be confirmed at the end of boot, before the uplink or the tunnel was up. It now has to bring back what worked before the update (Tailscale, or just the uplink) and hold it for 30 s; if it does not within 10 minutes, or crashes first, the previous image returns. Auto-install skips a release that failed this way.
+- **Login throttle.** After 5 wrong passwords from one address, each further one has to wait: 30 s, doubling up to 15 minutes.
+- **Release workflow.** A `v*` tag builds the firmware and publishes it on GitHub, after checking that the tag matches `PROJECT_VER`.
+
+### Changed
+- Updates and release notes come from `Leonam357/Biogaslab-router`.
+- The PlatformIO platform is pinned to `espressif32@6.13.0` (ESP-IDF 5.5.3).
+
+### Removed
+- **Telemetry.** The sender is never started, and its switch is gone from the web UI.
+
 ## [0.1.43] — 2026-12-02
 
 A follow-up to 0.1.42 in microlink's home relay region choice, found by the esphome-tailscale project: a region already in use was kept after the control plane started to mark it as one to avoid. Device-tested before tagging on the WiFi-only reference router: manual OTA; the 0.1.42 region checks again (first pick, override off, two control reconnects); a 4-minute tunnel soak through rekeys; a reboot; a dead-peer re-handshake; six forced uplink roams with the heap flat; an official client using the router as exit node; using an exit node from an AP client. The fix itself was shown with a test-only build that marks the region in use in every later relay map, against the same hook on the 0.1.42 code. Not covered by a device test: a region whose nodes turn STUN-only, the announcement of a replacement region, and Headscale.

@@ -38,6 +38,7 @@
 #include "mac_deny.h"
 #include "reset_history.h"
 #include "ota.h"
+#include "lwip/sockets.h"
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
@@ -3008,6 +3009,7 @@ static esp_err_t tailscale_reset_identity_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, resp);
     }
     httpd_resp_sendstr(req, "{\"ok\":true}");
+    ota_confirm_running();
     xTaskCreate(delayed_restart_task, "reboot", 2048, NULL, 5, NULL);
     return ESP_OK;
 }
@@ -3310,6 +3312,7 @@ static esp_err_t system_restart_handler(httpd_req_t *req)
     if (require_auth(req) != ESP_OK) return ESP_FAIL;
     httpd_resp_set_type(req, "application/json");
     esp_err_t err = httpd_resp_sendstr(req, "{\"ok\":true,\"restarting\":true}");
+    ota_confirm_running();
     xTaskCreate(delayed_restart_task, "reboot", 2048, NULL, 5, NULL);
     return err;
 }
@@ -3320,6 +3323,7 @@ static esp_err_t system_factory_reset_handler(httpd_req_t *req)
     nvs_param_erase_all();
     httpd_resp_set_type(req, "application/json");
     esp_err_t err = httpd_resp_sendstr(req, "{\"ok\":true,\"restarting\":true}");
+    ota_confirm_running();
     xTaskCreate(delayed_restart_task, "reboot", 2048, NULL, 5, NULL);
     return err;
 }
@@ -4352,6 +4356,93 @@ static esp_err_t auth_status_handler(httpd_req_t *req)
     return err;
 }
 
+/* ---- Login throttle ------------------------------------------------------
+ * Per source address, so someone guessing from one device cannot lock the
+ * operator out on another. LOGIN_FREE_TRIES wrong passwords are free; after
+ * that each further one doubles the wait, up to LOGIN_LOCK_MAX_S. An address
+ * is forgotten after LOGIN_FORGET_S without a failure. RAM only, and touched
+ * only from the httpd task, so no lock. */
+#define LOGIN_SLOTS        16
+#define LOGIN_FREE_TRIES   5
+#define LOGIN_LOCK_BASE_S  30u
+#define LOGIN_LOCK_MAX_S   900u
+#define LOGIN_FORGET_S     3600u
+
+typedef struct {
+    uint8_t  addr[16];
+    uint32_t fails;          /* 0 = free slot */
+    uint64_t last_us;
+    uint64_t locked_until_us;
+} login_slot_t;
+
+static login_slot_t s_login_slots[LOGIN_SLOTS];
+
+static void login_peer_addr(httpd_req_t *req, uint8_t out[16])
+{
+    memset(out, 0, 16);
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof ss;
+    if (getpeername(httpd_req_to_sockfd(req), (struct sockaddr *)&ss, &len) != 0) return;
+    if (ss.ss_family == AF_INET) {
+        memcpy(out + 12, &((struct sockaddr_in *)&ss)->sin_addr, 4);
+#if CONFIG_LWIP_IPV6
+    } else if (ss.ss_family == AF_INET6) {
+        memcpy(out, &((struct sockaddr_in6 *)&ss)->sin6_addr, 16);
+#endif
+    }
+}
+
+static login_slot_t *login_slot_find(const uint8_t addr[16])
+{
+    uint64_t now = (uint64_t)esp_timer_get_time();
+    for (int i = 0; i < LOGIN_SLOTS; i++) {
+        login_slot_t *s = &s_login_slots[i];
+        if (!s->fails) continue;
+        if (now - s->last_us > LOGIN_FORGET_S * 1000000ULL) { s->fails = 0; continue; }
+        if (memcmp(s->addr, addr, 16) == 0) return s;
+    }
+    return NULL;
+}
+
+/* Seconds this address still has to wait, 0 = may try now. */
+static uint32_t login_wait_s(const uint8_t addr[16])
+{
+    const login_slot_t *s = login_slot_find(addr);
+    uint64_t now = (uint64_t)esp_timer_get_time();
+    if (!s || now >= s->locked_until_us) return 0;
+    return (uint32_t)((s->locked_until_us - now + 999999ULL) / 1000000ULL);
+}
+
+static void login_note_failure(const uint8_t addr[16])
+{
+    login_slot_t *s = login_slot_find(addr);
+    if (!s) {
+        /* Free slot, else the one that failed longest ago. */
+        s = &s_login_slots[0];
+        for (int i = 0; i < LOGIN_SLOTS; i++) {
+            if (!s_login_slots[i].fails) { s = &s_login_slots[i]; break; }
+            if (s_login_slots[i].last_us < s->last_us) s = &s_login_slots[i];
+        }
+        memset(s, 0, sizeof *s);
+        memcpy(s->addr, addr, 16);
+    }
+    s->fails++;
+    s->last_us = (uint64_t)esp_timer_get_time();
+    if (s->fails >= LOGIN_FREE_TRIES) {
+        uint32_t steps = s->fails - LOGIN_FREE_TRIES;
+        uint32_t lock  = steps >= 5 ? LOGIN_LOCK_MAX_S : LOGIN_LOCK_BASE_S << steps;
+        s->locked_until_us = s->last_us + lock * 1000000ULL;
+        ESP_LOGW(TAG, "login: %u wrong passwords from one address, locked for %u s",
+                 (unsigned)s->fails, (unsigned)lock);
+    }
+}
+
+static void login_note_success(const uint8_t addr[16])
+{
+    login_slot_t *s = login_slot_find(addr);
+    if (s) s->fails = 0;
+}
+
 static esp_err_t auth_login_handler(httpd_req_t *req)
 {
     /* Cap the body at a sane size so a misbehaving client can't make us
@@ -4373,8 +4464,24 @@ static esp_err_t auth_login_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
 
+    uint8_t peer[16];
+    login_peer_addr(req, peer);
+    uint32_t wait_s = login_wait_s(peer);
+    if (wait_s) {
+        cJSON_Delete(body);
+        char msg[48], hdr[12];
+        snprintf(msg, sizeof msg, "{\"retry_after_s\":%u}", (unsigned)wait_s);
+        snprintf(hdr, sizeof hdr, "%u", (unsigned)wait_s);
+        httpd_resp_set_status(req, "429 Too Many Requests");
+        httpd_resp_set_hdr(req, "Retry-After", hdr);
+        httpd_resp_set_type(req, "application/json");
+        return httpd_resp_sendstr(req, msg);
+    }
+
     bool ok = verify_web_password(pw->valuestring);
     cJSON_Delete(body);
+    if (ok) login_note_success(peer);
+    else    login_note_failure(peer);
 
     if (!ok) {
         /* Don't leak whether a password is set or just wrong — same 401
