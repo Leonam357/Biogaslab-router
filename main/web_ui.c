@@ -848,6 +848,7 @@ static bool maintain_ap_cidr_in_routes(const char *old_cidr,
     char out[512];
     out[0] = '\0';
     bool out_has_new = false;
+    bool too_long = false;
     if (!routes_empty) {
         const char *p = routes;
         while (*p) {
@@ -864,6 +865,11 @@ static bool maintain_ap_cidr_in_routes(const char *old_cidr,
                 if (is_new && out_has_new) {
                     /* Duplicate of new_cidr — drop. */
                 } else if (!is_old) {
+                    /* +2: the newline separator and the terminator. */
+                    if (strlen(out) + llen + 2 > sizeof out) {
+                        too_long = true;
+                        break;
+                    }
                     if (out[0]) strlcat(out, "\n", sizeof out);
                     strncat(out, p, llen);
                     if (is_new) out_has_new = true;
@@ -873,9 +879,20 @@ static bool maintain_ap_cidr_in_routes(const char *old_cidr,
             while (*p == '\n' || *p == '\r') p++;
         }
     }
-    if (!out_has_new) {
-        if (out[0]) strlcat(out, "\n", sizeof out);
-        strlcat(out, new_cidr, sizeof out);
+    if (!too_long && !out_has_new) {
+        if (strlen(out) + strlen(new_cidr) + 2 > sizeof out) {
+            too_long = true;
+        } else {
+            if (out[0]) strlcat(out, "\n", sizeof out);
+            strlcat(out, new_cidr, sizeof out);
+        }
+    }
+    /* A truncated proposal would drop the operator's routes once
+     * accepted, so offer nothing when the list does not fit. */
+    if (too_long) {
+        ESP_LOGW(TAG, "ts_routes: list too long to propose an AP CIDR update");
+        free(routes);
+        return false;
     }
 
     /* If the proposed string matches what's already in NVS, there's
@@ -893,7 +910,7 @@ static bool maintain_ap_cidr_in_routes(const char *old_cidr,
     }
     ESP_LOGI(TAG, "ts_routes: AP CIDR %s%s%s — offering UI update",
              old_cidr ? old_cidr : "(none)",
-             (old_cidr && new_cidr) ? " → " : "",
+             old_cidr ? " → " : "",
              new_cidr);
     (void)old_present; (void)new_present; (void)unchanged;
     return true;
