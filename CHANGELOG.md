@@ -6,6 +6,9 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ## [Unreleased]
 
+### Fixed
+- **A long list of advertised routes could corrupt memory when the AP settings were saved.** The proposed route update was built in a 512-byte buffer without checking that the stored routes fit. A list that does not fit now skips the proposal and leaves the routes as they are.
+
 ## [0.1.44] — 2026-12-12
 
 First version of the Biogaslab-router fork, based on 0.1.43 of the original
