@@ -19,11 +19,11 @@ Este projeto é um fork do [esp32-tailscale-subnet-router](https://github.com/Cs
 
 ## Para que serve
 
-| Serve para | Não serve para |
-|---|---|
-| Equipamentos de laboratório com página web | Câmeras e vídeo |
-| Sensores, medidores e relés | Transferir arquivos grandes |
-| Controladores de luz e automação | Internet do dia a dia de celular ou notebook |
+| Serve para                                   | Não serve para                              |
+| -------------------------------------------- | -------------------------------------------- |
+| Equipamentos de laboratório com página web | Câmeras e vídeo                            |
+| Sensores, medidores e relés                 | Transferir arquivos grandes                  |
+| Controladores de luz e automação           | Internet do dia a dia de celular ou notebook |
 
 A velocidade pelo túnel fica entre **0,3 e 1,4 Mbit/s**, segundo as medições do projeto original.
 
@@ -69,7 +69,7 @@ pio run -e esp32-s3 -t upload
 
 ### 1. Primeiro acesso
 
-1. Conecte-se à rede Wi-Fi **`ESP32-TSR-Setup`**, senha **`mypassword`**.
+1. Conecte-se à rede Wi-Fi **`Biogaslab-Router`**, senha **`mypassword`**.
 2. Abra **http://192.168.4.1** e crie a senha de administrador.
 3. Na aba **Network**, troque o nome e a senha dessa rede Wi-Fi. A senha inicial é pública.
 4. Na mesma aba, informe o Wi-Fi do local.
@@ -102,13 +102,13 @@ Depois de atualizar, **deixe a placa ligada por alguns minutos**. Se ela perder 
 
 ## Problemas comuns
 
-| Sintoma | O que verificar |
-|---|---|
+| Sintoma                                                   | O que verificar                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------------------- |
 | A placa aparece no Tailscale, mas o equipamento não abre | A rota foi aprovada no painel? O **Source-NAT** está ligado? |
-| Funcionou por meses e parou | A validade da chave foi desativada (**Disable key expiry**)? |
-| A rede `ESP32-TSR-Setup` não aparece | A placa é um clone "YD-ESP32-S3"? |
-| Não entra no Wi-Fi do local | A rede é de 2,4 GHz? |
-| "Too many wrong passwords" | Espere o tempo indicado ou entre por outro dispositivo. |
+| Funcionou por meses e parou                               | A validade da chave foi desativada (**Disable key expiry**)?  |
+| A rede `Biogaslab-Router` não aparece                  | A placa é um clone "YD-ESP32-S3"?                                  |
+| Não entra no Wi-Fi do local                              | A rede é de 2,4 GHz?                                               |
+| "Too many wrong passwords"                                | Espere o tempo indicado ou entre por outro dispositivo.             |
 
 ## Segurança
 
@@ -118,12 +118,12 @@ Depois de atualizar, **deixe a placa ligada por alguns minutos**. Se ela perder 
 
 ## Desenvolvimento
 
-| Pasta | Conteúdo |
-|---|---|
-| `main/` | Firmware, servidor web e a página (`index.html`) |
-| `components/` | Firewall, DNS, DHCP, logs, SNMP |
-| `external/microlink/` | Cliente Tailscale (submódulo) |
-| `docs/` | Referência de configuração e testes |
+| Pasta                   | Conteúdo                                           |
+| ----------------------- | --------------------------------------------------- |
+| `main/`               | Firmware, servidor web e a página (`index.html`) |
+| `components/`         | Firewall, DNS, DHCP, logs, SNMP                     |
+| `external/microlink/` | Cliente Tailscale (submódulo)                      |
+| `docs/`               | Referência de configuração e testes              |
 
 **Para publicar uma versão:**
 
